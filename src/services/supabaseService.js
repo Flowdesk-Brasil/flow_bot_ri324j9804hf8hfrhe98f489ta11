@@ -1,6 +1,6 @@
-const { createClient } = require("@supabase/supabase-js");
 const { env } = require("../config/env");
 const flowPlansCatalog = require("../../shared/flow-plans.json");
+const { supabase, withDatabaseRetry } = require("./supabaseClient");
 
 const TICKETS_TABLE = "tickets";
 const EVENTS_TABLE = "ticket_events";
@@ -72,13 +72,6 @@ const BATE_PONTO_SESSION_SELECT =
 
 const BATE_PONTO_EVENT_SELECT =
   "id, guild_id, user_id, session_id, action, worked_seconds, break_seconds, hour_bank_delta_seconds, note, created_at";
-
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
 
 function unwrap(result, operation) {
   if (result.error) {
@@ -532,15 +525,17 @@ async function getOpenTicketCount(guildId, userId) {
 }
 
 async function getOpenTicketsForUser(guildId, userId) {
-  const result = await supabase
-    .from(TICKETS_TABLE)
-    .select("*")
-    .eq("guild_id", guildId)
-    .eq("user_id", userId)
-    .eq("status", "open")
-    .order("opened_at", { ascending: false });
+  return withDatabaseRetry(async () => {
+    const result = await supabase
+      .from(TICKETS_TABLE)
+      .select("*")
+      .eq("guild_id", guildId)
+      .eq("user_id", userId)
+      .eq("status", "open")
+      .order("opened_at", { ascending: false });
 
-  return unwrap(result, "getOpenTicketsForUser") || [];
+    return unwrap(result, "getOpenTicketsForUser") || [];
+  });
 }
 
 async function getAllOpenTickets() {
@@ -554,33 +549,37 @@ async function getAllOpenTickets() {
 }
 
 async function getLastTicketForUser(guildId, userId) {
-  const result = await supabase
-    .from(TICKETS_TABLE)
-    .select("opened_at")
-    .eq("guild_id", guildId)
-    .eq("user_id", userId)
-    .order("opened_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  return withDatabaseRetry(async () => {
+    const result = await supabase
+      .from(TICKETS_TABLE)
+      .select("opened_at")
+      .eq("guild_id", guildId)
+      .eq("user_id", userId)
+      .order("opened_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-  return unwrap(result, "getLastTicketForUser");
+    return unwrap(result, "getLastTicketForUser");
+  });
 }
 
 async function createTicket({ protocol, guildId, channelId, userId, openedReason = "" }) {
-  const result = await supabase
-    .from(TICKETS_TABLE)
-    .insert({
-      protocol,
-      guild_id: guildId,
-      channel_id: channelId,
-      user_id: userId,
-      opened_reason: String(openedReason || "").trim(),
-      status: "open",
-    })
-    .select("*")
-    .single();
+  return withDatabaseRetry(async () => {
+    const result = await supabase
+      .from(TICKETS_TABLE)
+      .insert({
+        protocol,
+        guild_id: guildId,
+        channel_id: channelId,
+        user_id: userId,
+        opened_reason: String(openedReason || "").trim(),
+        status: "open",
+      })
+      .select("*")
+      .single();
 
-  return unwrap(result, "createTicket");
+    return unwrap(result, "createTicket");
+  });
 }
 
 async function updateTicketIntroMessageId(ticketId, introMessageId) {
@@ -1682,7 +1681,7 @@ async function getGuildTicketRuntime(guildId) {
     moduleRuntimeInflight.ticket,
     guildId,
     MODULE_RUNTIME_CACHE_TTL_MS,
-    () => loadGuildTicketRuntime(guildId),
+    () => withDatabaseRetry(() => loadGuildTicketRuntime(guildId)),
   );
 }
 

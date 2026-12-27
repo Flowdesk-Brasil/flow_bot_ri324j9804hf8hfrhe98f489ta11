@@ -1,5 +1,5 @@
-const { createClient } = require("@supabase/supabase-js");
 const { env } = require("../config/env");
+const { supabase } = require("./supabaseClient");
 
 const VIOLATION_CACHE_TTL_MS = 15 * 1000;
 
@@ -14,9 +14,6 @@ const ALL_VIOLATION_ROLE_IDS = Object.values(VIOLATION_ROLE_IDS).filter(Boolean)
 
 const violationLevelCache = new Map();
 
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
 
 function readViolationLevelCache(discordUserId) {
   const entry = violationLevelCache.get(discordUserId);
@@ -384,8 +381,16 @@ async function syncViolationRolesForDiscordUser(client, discordUserId, options =
 }
 
 async function isDiscordUserSuspended(discordUserId) {
-  const level = await getViolationLevelForDiscordUser(discordUserId);
-  return level >= 4;
+  try {
+    const level = await getViolationLevelForDiscordUser(discordUserId);
+    return level >= 4;
+  } catch (error) {
+    console.warn(
+      "[violationService] Falha ao checar suspensao; ticket segue liberado.",
+      error instanceof Error ? error.message : error,
+    );
+    return false;
+  }
 }
 
 async function isDiscordUserAtRisk(discordUserId) {

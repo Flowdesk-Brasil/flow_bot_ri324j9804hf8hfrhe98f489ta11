@@ -1,6 +1,7 @@
 const http = require("http");
 const crypto = require("crypto");
 const { env } = require("../config/env");
+const { readMemorySnapshot } = require("./memoryWatchdogService");
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -37,6 +38,7 @@ function buildHealthPayload(client) {
     ping,
     guildCount,
     uptimeMs,
+    memory: readMemorySnapshot(),
     timestamp: new Date().toISOString(),
   };
 }

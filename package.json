@@ -4,7 +4,7 @@
   "description": "Bot de ticket premium para Discord com Components V2, logs e transcript HTML.",
   "main": "src/main.js",
   "scripts": {
-    "start": "node src/main.js",
+    "start": "node --max-old-space-size=384 --expose-gc src/main.js",
     "bot": "powershell -ExecutionPolicy Bypass -File ./scripts/bot-publish.ps1",
     "dev": "node --watch src/main.js",
     "deploy:commands": "node src/deploy-commands.js",

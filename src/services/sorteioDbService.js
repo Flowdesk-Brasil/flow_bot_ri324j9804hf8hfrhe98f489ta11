@@ -1,5 +1,4 @@
-const { createClient } = require("@supabase/supabase-js");
-const { env } = require("../config/env");
+const { supabase } = require("./supabaseClient");
 
 const SORTEIOS_TABLE = "guild_sorteios";
 const ENTRIES_TABLE = "guild_sorteio_entries";
@@ -9,9 +8,6 @@ const SETTINGS_TABLE = "guild_sorteio_settings";
 const SORTEIO_SETTINGS_SELECT =
   "guild_id, enabled, logs_channel_id, create_role_ids, reroll_role_ids, active_layout, ended_layout, default_winner_count, default_duration_minutes, updated_at";
 
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
 
 function unwrap(result, operation) {
   if (result.error) {

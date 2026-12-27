@@ -173,7 +173,7 @@ const env = {
   deleteDelaySeconds: parseNumber(process.env.TICKET_DELETE_DELAY_SECONDS, 8),
   ticketPanelSyncIntervalMs: parseNumber(
     process.env.TICKET_PANEL_SYNC_INTERVAL_MS,
-    60_000,
+    180_000,
   ),
   ticketPanelVerificationIntervalMs: parseNumber(
     process.env.TICKET_PANEL_VERIFICATION_INTERVAL_MS,
@@ -181,7 +181,7 @@ const env = {
   ),
   ticketOpenMessageSyncIntervalMs: parseNumber(
     process.env.TICKET_OPEN_MESSAGE_SYNC_INTERVAL_MS,
-    60_000,
+    180_000,
   ),
   accentColor: parseAccentColor(process.env.TICKET_ACCENT_COLOR),
   panelTitle: process.env.TICKET_PANEL_TITLE || "Central de Atendimento",
@@ -283,7 +283,7 @@ const env = {
   ),
   clientRolePeriodicSyncIntervalMs: parseNumber(
     process.env.CLIENT_ROLE_PERIODIC_SYNC_INTERVAL_MS,
-    60 * 60 * 1000,
+    3 * 60 * 60 * 1000,
   ),
   clientRoleSyncConcurrency: Math.max(
     1,

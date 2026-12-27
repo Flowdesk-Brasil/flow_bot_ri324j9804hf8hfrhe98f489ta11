@@ -1,15 +1,11 @@
-const { createClient } = require("@supabase/supabase-js");
-const { env } = require("../config/env");
 const { randomUUID } = require("crypto");
+const { supabase } = require("./supabaseClient");
 
 const SETTINGS_TABLE = "guild_whitelist_settings";
 const REQUESTS_TABLE = "guild_whitelist_requests";
 const AUDIT_TABLE = "guild_whitelist_audit";
 const AGENT_JOBS_TABLE = "guild_whitelist_agent_jobs";
 
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
 
 function unwrap(result, operation) {
   if (result.error) {

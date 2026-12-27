@@ -1,11 +1,10 @@
-const { createClient } = require("@supabase/supabase-js");
 const { env } = require("../config/env");
+const { supabase } = require("./supabaseClient");
 const dns = require("dns").promises;
 const https = require("https");
 const os = require("os");
 const { requestFlowAiHealth } = require("./flowAiClient");
 
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey);
 const STATUS_RPC_NAME = "system_status_ingest_check";
 const MONITOR_LEASE_RPC = "system_status_acquire_runtime_lease";
 const CLAIM_OUTBOX_RPC = "system_status_claim_outbox_batch";

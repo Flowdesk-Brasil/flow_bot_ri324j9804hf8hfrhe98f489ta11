@@ -72,10 +72,13 @@ const {
   sendSupportTicketOpenedEmail,
 } = require("./emailNotificationService");
 
+const { withTimeout } = require("../utils/asyncTimeout");
+
 const pendingTicketReasons = new Map();
 
 const AI_SUGGESTION_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const OPEN_TICKET_LOCK_TTL_MS = 15 * 1000;
+const OPEN_TICKET_LOCK_TTL_MS = 45 * 1000;
+const PRE_TICKET_AI_TIMEOUT_MS = 12_000;
 const MINIMUM_MESSAGES_FOR_TRANSCRIPT = 6;
 const TICKET_PAYMENT_SYNC_INTERVAL_MS = 7_500;
 const TICKET_PAYMENT_SYNC_MAX_MS = 30 * 60_000;
@@ -978,17 +981,6 @@ async function showOpenTicketReasonModal(interaction) {
     return;
   }
 
-  const runtime = await ensureGuildRuntimeOrReply(interaction);
-  if (!runtime) return;
-
-  if (!runtime.licenseUsable || runtime.settings.enabled !== true) {
-    await replyWithTicketPayload(
-      interaction,
-      buildTicketDisabledInteractionPayload(runtime),
-    );
-    return;
-  }
-
   const modal = new ModalBuilder()
     .setCustomId(CUSTOM_IDS.openTicketReasonModal)
     .setTitle("Abrir atendimento");
@@ -1363,16 +1355,25 @@ async function openTicketFromModalSubmit(interaction) {
 
     if (isTicketAiEnabledForRuntime(guildRuntime)) {
       try {
-        const suggestion = await generateAiSuggestion(
-          openedReason,
-          guildRuntime.settings,
-          interaction.user.id,
-          {
-            guildId: interaction.guild.id,
-            guildName: interaction.guild.name,
-            userName: interaction.user.displayName || interaction.user.username,
-          },
+        const suggestion = await withTimeout(
+          generateAiSuggestion(
+            openedReason,
+            guildRuntime.settings,
+            interaction.user.id,
+            {
+              guildId: interaction.guild.id,
+              guildName: interaction.guild.name,
+              userName: interaction.user.displayName || interaction.user.username,
+            },
+          ),
+          PRE_TICKET_AI_TIMEOUT_MS,
+          null,
         );
+
+        if (!suggestion) {
+          await openTicketFromInteraction(interaction, openedReason);
+          return;
+        }
 
         await persistPendingTicketReason(
           interaction.guild.id,
@@ -1410,9 +1411,14 @@ async function openTicketFromModalSubmit(interaction) {
     }
 
     console.error("[ticketService:modalSubmit] Erro fatal:", error);
+    const databaseUnavailable = /supabase|fetch failed|timeout|aborted|network|econn|enotfound/i.test(
+      errorMessage,
+    );
     await interaction.editReply(buildTicketSimpleMessagePayload({
-      title: "Falha na solicitação",
-      message: "Ocorreu um erro inesperado ao processar seu ticket. Tente novamente em alguns segundos.",
+      title: databaseUnavailable ? "Banco temporariamente indisponivel" : "Falha na solicitação",
+      message: databaseUnavailable
+        ? "Nao consegui falar com o banco agora. Aguarde alguns segundos e abra o ticket novamente."
+        : "Ocorreu um erro inesperado ao processar seu ticket. Tente novamente em alguns segundos.",
       tone: "error",
     }));
   }

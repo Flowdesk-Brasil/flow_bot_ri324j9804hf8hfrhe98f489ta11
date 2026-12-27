@@ -1,5 +1,5 @@
-const { createClient } = require("@supabase/supabase-js");
 const { env } = require("../config/env");
+const { supabase } = require("./supabaseClient");
 const { syncViolationRolesForDiscordUser } = require("./violationService");
 const {
   clearClientRoleEligibilityCache,
@@ -21,9 +21,6 @@ let reconnectAttempt = 0;
 let activeDiscordClient = null;
 let lastSubscriptionStatus = null;
 
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
 
 function readDiscordUserIdCache(userId) {
   const entry = discordUserIdCache.get(userId);
@@ -280,6 +277,13 @@ function queueClientRoleSyncByDiscordUserId(client, discordUserId, eventType) {
 
 function scheduleRealtimeReconnect(reason) {
   if (!activeDiscordClient || reconnectTimer) {
+    return;
+  }
+
+  if (reconnectAttempt >= 6) {
+    console.warn(
+      `[realtimeService] Realtime indisponivel (${reason}). Parando reconexoes para poupar memoria.`,
+    );
     return;
   }
 

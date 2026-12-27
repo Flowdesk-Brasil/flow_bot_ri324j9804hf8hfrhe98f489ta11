@@ -34,57 +34,23 @@ module.exports = {
   async execute(client) {
     console.log(`Bot online como ${client.user.tag}`);
 
-    const supabaseReady = await verifySupabaseAdminConnection();
+    let supabaseReady = await verifySupabaseAdminConnection();
+    let databaseRuntimeStarted = false;
 
-    if (
-      supabaseReady &&
-      String(process.env.SUPABASE_REALTIME_ENABLED || "true").toLowerCase() !== "false"
-    ) {
-      initRealtimeListeners(client);
-    } else if (supabaseReady) {
-      console.log("[realtimeService] listeners desativados por SUPABASE_REALTIME_ENABLED=false");
-    }
+    const startDatabaseRuntime = async () => {
+      if (databaseRuntimeStarted) return;
+      databaseRuntimeStarted = true;
 
-    if (supabaseReady) {
-      startStatusHeartbeat(client);
-    } else {
-      console.warn(
-        "[startup] Servicos dependentes do Supabase foram pausados ate a chave correta ser configurada.",
-      );
-    }
-
-    console.log(
-      `[ai-mention] ${env.openaiApiKey ? "ativo" : "desativado"} | modelo principal: ${env.openaiModel}`,
-    );
-    if (env.autoDeployCommands) {
-      try {
-        const slashSync = await syncSlashCommandsForClient(client);
-        if (slashSync.deployed) {
-          console.log(
-            `[slash-commands] synced ${slashSync.count} command(s) (${slashSync.scope})`,
-          );
-        } else {
-          console.log(
-            `[slash-commands] sincronizacao ignorada (${slashSync.reason})`,
-          );
-        }
-      } catch (error) {
-        console.error("[slash-commands]", error);
+      const realtimeEnabled =
+        String(process.env.SUPABASE_REALTIME_ENABLED || "false").toLowerCase() === "true";
+      if (realtimeEnabled) {
+        initRealtimeListeners(client);
+      } else {
+        console.log("[realtimeService] listeners desativados (padrao seguro para Squarecloud/VPS)");
       }
-    } else {
-      console.log("[slash-commands] sincronizacao automatica desativada no .env");
-    }
 
-    try {
-      const panelResult = await ensureOfficialLinkPanel(client);
-      console.log(
-        `[official-link-panel] ${panelResult.mode} message ${panelResult.messageId}`,
-      );
-    } catch (error) {
-      console.error("[official-link-panel]", error);
-    }
+      startStatusHeartbeat(client);
 
-    if (supabaseReady) {
       try {
         const result = await syncAllTicketPanels(client);
         console.log(
@@ -127,14 +93,17 @@ module.exports = {
       }, 8000);
 
       if (env.clientRoleStartupSyncMode !== "off") {
-        try {
-          const result = await syncAllClientRoles(client);
-          console.log(
-            `[client-role] Startup sync completo (${result.synced}/${result.candidateCount}).`,
-          );
-        } catch (error) {
-          console.error("[client-role] Erro no startup sync:", error);
-        }
+        setTimeout(() => {
+          syncAllClientRoles(client)
+            .then((result) => {
+              console.log(
+                `[client-role] Startup sync completo (${result.synced}/${result.candidateCount}).`,
+              );
+            })
+            .catch((error) => {
+              console.error("[client-role] Erro no startup sync:", error);
+            });
+        }, 30_000);
       } else {
         console.log("[client-role] Startup sync desativado por configuracao.");
       }
@@ -153,30 +122,7 @@ module.exports = {
       } else {
         console.log("[client-role] Sync periodico desativado por configuracao.");
       }
-    }
 
-    try {
-      await primeInviteCacheForClient(client);
-    } catch (error) {
-      console.error("[invite-cache]", error);
-    }
-
-    try {
-      startVoicePresence(client);
-    } catch (error) {
-      console.error("[voice-presence]", error);
-    }
-
-    try {
-      const primedVoiceStates = primeVoiceStateSnapshots(client);
-      if (primedVoiceStates > 0) {
-        console.log(`[security-logs] snapshots de voz inicializados: ${primedVoiceStates}`);
-      }
-    } catch (error) {
-      console.error("[security-logs:prime-voice-states]", error);
-    }
-
-    if (supabaseReady) {
       const startupViolationSyncMode = env.violationStartupSyncMode;
       const periodicViolationSyncMode = env.violationPeriodicSyncMode;
 
@@ -289,6 +235,77 @@ module.exports = {
       } else {
         console.log("[violation-roles] Sync periodico desativado por configuracao.");
       }
+    };
+
+    if (supabaseReady) {
+      await startDatabaseRuntime();
+    } else {
+      console.warn(
+        "[startup] Banco indisponivel no boot. O bot vai reconectar sozinho e religar tickets/paineis.",
+      );
+      const reconnectTimer = setInterval(async () => {
+        try {
+          supabaseReady = await verifySupabaseAdminConnection({ attempts: 2 });
+          if (!supabaseReady) return;
+          clearInterval(reconnectTimer);
+          await startDatabaseRuntime();
+        } catch (error) {
+          console.error("[startup] Falha ao reconectar o banco:", error);
+        }
+      }, 20_000);
     }
+
+    console.log(
+      `[ai-mention] ${env.openaiApiKey ? "ativo" : "desativado"} | modelo principal: ${env.openaiModel}`,
+    );
+    if (env.autoDeployCommands) {
+      try {
+        const slashSync = await syncSlashCommandsForClient(client);
+        if (slashSync.deployed) {
+          console.log(
+            `[slash-commands] synced ${slashSync.count} command(s) (${slashSync.scope})`,
+          );
+        } else {
+          console.log(
+            `[slash-commands] sincronizacao ignorada (${slashSync.reason})`,
+          );
+        }
+      } catch (error) {
+        console.error("[slash-commands]", error);
+      }
+    } else {
+      console.log("[slash-commands] sincronizacao automatica desativada no .env");
+    }
+
+    try {
+      const panelResult = await ensureOfficialLinkPanel(client);
+      console.log(
+        `[official-link-panel] ${panelResult.mode} message ${panelResult.messageId}`,
+      );
+    } catch (error) {
+      console.error("[official-link-panel]", error);
+    }
+
+    try {
+      await primeInviteCacheForClient(client);
+    } catch (error) {
+      console.error("[invite-cache]", error);
+    }
+
+    try {
+      startVoicePresence(client);
+    } catch (error) {
+      console.error("[voice-presence]", error);
+    }
+
+    try {
+      const primedVoiceStates = primeVoiceStateSnapshots(client);
+      if (primedVoiceStates > 0) {
+        console.log(`[security-logs] snapshots de voz inicializados: ${primedVoiceStates}`);
+      }
+    } catch (error) {
+      console.error("[security-logs:prime-voice-states]", error);
+    }
+
   },
 };

@@ -9,7 +9,7 @@ const SAFE_INLINE_IMAGE_TYPES = new Set([
 
 const MAX_TRANSCRIPT_MESSAGES = Math.max(
   200,
-  Number.parseInt(process.env.TRANSCRIPT_MAX_MESSAGES || "4000", 10) || 4000,
+  Number.parseInt(process.env.TRANSCRIPT_MAX_MESSAGES || "800", 10) || 800,
 );
 
 const CONTENT_TYPE_BY_EXTENSION = {

@@ -3,18 +3,12 @@ const {
   MessageFlags,
 } = require("discord.js");
 const crypto = require("node:crypto");
-const { createClient } = require("@supabase/supabase-js");
 const { env } = require("../config/env");
+const { supabase } = require("./supabaseClient");
 const { canClaimTicket, canCloseTicket } = require("../utils/staff");
 const { sendRefundProcessedEmail } = require("./emailNotificationService");
 const { processDirectMessageQueue } = require("./directMessageQueueService");
 
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
 
 const REFUND_PREFIX = "ticket:refund:";
 const DEFAULT_OFFICIAL_SUPPORT_GUILD_ID = "1353259338759671838";

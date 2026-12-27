@@ -66,7 +66,8 @@ const {
 const {
   getGuildTicketRuntime,
 } = require("../services/supabaseService");
-const { isDiscordUserSuspended, isDiscordUserAtRisk } = require("../services/violationService");
+const { isDiscordUserSuspended } = require("../services/violationService");
+const { withTimeout } = require("../utils/asyncTimeout");
 
 function isTicketButtonInteraction(interaction) {
   return (
@@ -251,8 +252,13 @@ module.exports = {
         !interaction.deferred &&
         !interaction.replied
       ) {
-        // Block suspended users from opening tickets
-        const suspended = await isDiscordUserSuspended(interaction.user.id);
+        // Block suspended users from opening tickets. If the database is slow,
+        // fail open so the modal still appears within Discord's 3s window.
+        const suspended = await withTimeout(
+          isDiscordUserSuspended(interaction.user.id).catch(() => false),
+          1200,
+          false,
+        );
         if (suspended) {
           const payload = buildTicketSimpleMessagePayload({
             title: "🚫 Conta Suspensa",

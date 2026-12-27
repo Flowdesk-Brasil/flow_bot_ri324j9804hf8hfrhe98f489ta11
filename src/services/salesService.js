@@ -13,15 +13,8 @@ const {
   TextInputBuilder,
   TextInputStyle,
 } = require("discord.js");
-const { createClient } = require("@supabase/supabase-js");
 const { env } = require("../config/env");
-
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
+const { supabase } = require("./supabaseClient");
 
 const PRODUCT_SELECT =
   "id, guild_id, title, description, media_urls, price_amount, inventory_tracked, stock_quantity, sku, status, active, published_point_of_sale, published_virtual_store";

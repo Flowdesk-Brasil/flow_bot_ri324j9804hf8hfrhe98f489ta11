@@ -1,14 +1,11 @@
-const { createClient } = require("@supabase/supabase-js");
 const { env } = require("../config/env");
+const { supabase } = require("./supabaseClient");
 
 const OFFICIAL_SUPPORT_GUILD_ID = "1353259338759671838";
 const CLIENT_ROLE_CACHE_TTL_MS = 20 * 1000;
 
 const eligibilityCache = new Map();
 
-const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
 
 function chunkArray(values, size = 500) {
   const chunks = [];
