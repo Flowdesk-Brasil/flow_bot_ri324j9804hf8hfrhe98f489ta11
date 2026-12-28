@@ -770,13 +770,13 @@ async function upsertTicketTranscript({
         channel_id: channelId,
         user_id: userId,
         closed_by: closedBy,
-        transcript_html: transcriptHtml,
+        transcript_html: String(transcriptHtml || "").replace(/\u0000/g, ""),
         access_code: accessCode,
         access_code_hash: accessCodeHash,
       },
       { onConflict: "ticket_id" },
     )
-    .select("*")
+    .select("id, ticket_id, protocol, created_at")
     .single();
 
   return unwrap(result, "upsertTicketTranscript");

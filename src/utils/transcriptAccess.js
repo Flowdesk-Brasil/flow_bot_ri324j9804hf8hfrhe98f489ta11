@@ -3,22 +3,8 @@ const crypto = require("node:crypto");
 const DEFAULT_PUBLIC_APP_ORIGIN = "https://www.flwdesk.com";
 const LEGACY_PUBLIC_APP_HOSTS = new Set(["flwdesk.com"]);
 
-function getTranscriptAccessSecret() {
-  const transcriptSecret = process.env.TRANSCRIPT_ACCESS_SECRET?.trim() || "";
-  if (transcriptSecret) return transcriptSecret;
-
-  if (String(process.env.NODE_ENV || "").toLowerCase() === "production") {
-    throw new Error("Variavel TRANSCRIPT_ACCESS_SECRET ausente.");
-  }
-
-  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
-
-  if (!secret) {
-    throw new Error("Variavel de segredo do transcript ausente.");
-  }
-
-  return secret;
-}
+const ACCESS_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const ACCESS_CODE_LENGTH = 8;
 
 function normalizeBaseOrigin(value) {
   const normalizedValue = String(value || "").trim().replace(/\/+$/, "");
@@ -69,8 +55,8 @@ function resolveAppOrigin() {
 
 function buildTranscriptUrl(protocol) {
   return `${resolveAppOrigin()}/transcripts/${encodeURIComponent(
-    String(protocol || "").trim(),
-  )}/`;
+    String(protocol || "").trim().toUpperCase(),
+  )}`;
 }
 
 function normalizeTranscriptAccessCode(code) {
@@ -90,18 +76,23 @@ function formatTranscriptAccessCode(code) {
 function buildTranscriptAccessUrl(protocol, code) {
   const formattedCode = formatTranscriptAccessCode(code);
   const baseUrl = buildTranscriptUrl(protocol).replace(/\/+$/, "");
-  return formattedCode ? `${baseUrl}/${encodeURIComponent(formattedCode)}` : `${baseUrl}/`;
+  return formattedCode ? `${baseUrl}/${encodeURIComponent(formattedCode)}` : baseUrl;
 }
 
 function createTranscriptAccessCode() {
-  return normalizeTranscriptAccessCode(crypto.randomBytes(6).toString("base64url")).slice(0, 8);
+  let code = "";
+  for (let index = 0; index < ACCESS_CODE_LENGTH; index += 1) {
+    code += ACCESS_CODE_ALPHABET[crypto.randomInt(ACCESS_CODE_ALPHABET.length)];
+  }
+  return code;
 }
 
+// Self-contained hash: the site verifies it without sharing a secret with the bot.
 function hashTranscriptAccessCode(protocol, code) {
-  return crypto
-    .createHmac("sha256", getTranscriptAccessSecret())
-    .update(`${String(protocol || "").trim()}:${normalizeTranscriptAccessCode(code)}`)
-    .digest("hex");
+  const salt = crypto.randomBytes(16);
+  const input = `${String(protocol || "").trim().toUpperCase()}:${normalizeTranscriptAccessCode(code)}`;
+  const key = crypto.scryptSync(input, salt, 32, { N: 16384, r: 8, p: 1 });
+  return `scrypt$${salt.toString("hex")}$${key.toString("hex")}`;
 }
 
 module.exports = {

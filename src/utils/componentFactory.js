@@ -2286,13 +2286,13 @@ function buildTicketClosureDmPayload({
   accessCode,
   closedBy,
   transcriptAvailable = false,
-  transcriptReason = "insufficient_messages",
+  transcriptReason = "generation_failed",
 }) {
   const formattedAccessCode = String(accessCode || "").trim();
   const unavailableText =
     transcriptReason === "generation_failed"
       ? "por falha ao gerar o historico agora"
-      : "por falta de mensagens suficientes";
+      : "porque o historico nao pode ser salvo";
   const lines = [
     `### Ticket fechado ${formatTicketNumber(ticket?.id)}`,
     "",

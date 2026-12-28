@@ -36,7 +36,10 @@ const {
   buildTicketDisabledInteractionPayload,
   ensureTicketPanels,
 } = require("./ticketPanelService");
-const { generateTranscriptHtml } = require("./transcriptService");
+const {
+  buildEmergencyTranscriptHtml,
+  generateTranscriptHtml,
+} = require("./transcriptService");
 const { buildTicketChannelName } = require("../utils/channelName");
 const {
   buildLogPayload,
@@ -46,8 +49,10 @@ const {
 } = require("../utils/componentFactory");
 const { generateProtocol } = require("../utils/protocol");
 const {
+  buildTranscriptAccessUrl,
   buildTranscriptUrl,
   createTranscriptAccessCode,
+  formatTranscriptAccessCode,
   hashTranscriptAccessCode,
 } = require("../utils/transcriptAccess");
 const {
@@ -62,9 +67,6 @@ const {
 } = require("./directMessageQueueService");
 const {
   isTicketAiEnabledForRuntime,
-  markTicketAiClosed,
-  markTicketAiHandoff,
-  sendInitialTicketAiMessage,
   generateAiSuggestion,
   sendTicketAiInteractionLog,
 } = require("./ticketAiService");
@@ -79,7 +81,7 @@ const pendingTicketReasons = new Map();
 const AI_SUGGESTION_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const OPEN_TICKET_LOCK_TTL_MS = 45 * 1000;
 const PRE_TICKET_AI_TIMEOUT_MS = 12_000;
-const MINIMUM_MESSAGES_FOR_TRANSCRIPT = 6;
+const TRANSCRIPT_GENERATION_ATTEMPTS = 3;
 const TICKET_PAYMENT_SYNC_INTERVAL_MS = 7_500;
 const TICKET_PAYMENT_SYNC_MAX_MS = 30 * 60_000;
 const openTicketLocks = new Map();
@@ -368,7 +370,7 @@ function resolveTicketClosureDmStatus(queueResults, notificationKey) {
 function resolveTranscriptUnavailableText(reason) {
   return reason === "generation_failed"
     ? "por falha ao gerar o historico agora"
-    : "por falta de mensagens";
+    : "porque o historico nao pode ser salvo";
 }
 
 function buildTicketClosureReplyMessage(transcriptAvailable, dmStatus, transcriptReason) {
@@ -443,9 +445,51 @@ async function fetchExistingTicketIntroMessage(channel, storedMessageId = null) 
   return recentMessages.find((message) => messageLooksLikeTicketIntroMessage(message)) || null;
 }
 
-async function shouldGenerateTranscript(channel) {
-  const recentMessages = await channel.messages.fetch({ limit: MINIMUM_MESSAGES_FOR_TRANSCRIPT });
-  return recentMessages.size >= MINIMUM_MESSAGES_FOR_TRANSCRIPT;
+async function persistTicketTranscriptWithRetry(payload) {
+  let lastError = null;
+  let current = payload;
+
+  for (let attempt = 1; attempt <= TRANSCRIPT_GENERATION_ATTEMPTS; attempt += 1) {
+    try {
+      const saved = await upsertTicketTranscript(current);
+      if (!saved?.id) {
+        throw new Error("Transcript nao foi confirmado pelo banco.");
+      }
+      return saved;
+    } catch (error) {
+      lastError = error;
+      if (/access_code\b/.test(String(error?.message || "")) && current.accessCode) {
+        current = { ...current, accessCode: undefined };
+      }
+      if (attempt < TRANSCRIPT_GENERATION_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 400));
+      }
+    }
+  }
+
+  throw lastError || new Error("Falha ao salvar transcript do ticket.");
+}
+
+async function generateTicketTranscriptWithRetry(channel, options) {
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= TRANSCRIPT_GENERATION_ATTEMPTS; attempt += 1) {
+    try {
+      const html = await generateTranscriptHtml(channel, options);
+      if (!String(html || "").trim()) {
+        throw new Error("Transcript vazio gerado para o ticket.");
+      }
+      return html;
+    } catch (error) {
+      lastError = error;
+      if (attempt < TRANSCRIPT_GENERATION_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 400));
+      }
+    }
+  }
+
+  logTicketFlowFailure("generate-transcript", lastError, { protocol: options.protocol });
+  return buildEmergencyTranscriptHtml(channel, lastError, options);
 }
 
 function resolveTicketOwnerSummary(ticket) {
@@ -1270,16 +1314,6 @@ async function openTicketFromInteraction(interaction, openedReason = "", aiSugge
           protocol: ticket.protocol,
         });
       }
-    }
-
-    try {
-      await sendInitialTicketAiMessage(interaction.client, ticket);
-    } catch (error) {
-      logTicketFlowFailure("send-ticket-ai-welcome", error, {
-        guildId: guild.id,
-        channelId: channel.id,
-        protocol: ticket.protocol,
-      });
     }
 
     try {
@@ -2368,21 +2402,6 @@ async function claimTicketFromInteraction(interaction) {
     eventType: "claimed",
   });
 
-  try {
-    await markTicketAiHandoff(updated, {
-      handoffReason: "ticket_claimed",
-      handedOffBy: interaction.user.id,
-      handedOffAt: new Date().toISOString(),
-    });
-  } catch (error) {
-    logTicketFlowFailure("mark-ticket-ai-claimed", error, {
-      guildId: guild.id,
-      channelId: channel.id,
-      protocol: updated.protocol,
-      actorId: interaction.user.id,
-    });
-  }
-
   await channel.send(
     buildLogPayload({
       accentColor: runtime.accentColor,
@@ -2447,6 +2466,10 @@ async function closeTicketFromInteraction(interaction) {
     return;
   }
 
+  if (!interaction.deferred && !interaction.replied) {
+    await interaction.deferUpdate().catch(() => null);
+  }
+
   try {
     const result = await closeOpenTicketChannel({
       client: interaction.client,
@@ -2457,15 +2480,23 @@ async function closeTicketFromInteraction(interaction) {
       runtime,
     });
 
+    const summary = buildTicketClosureReplyMessage(
+      result.transcriptAvailable,
+      result.dmDeliveryStatus,
+      result.transcriptReason,
+    );
+    const hasAccess = result.transcriptAvailable && result.accessCode;
+
     await replyWithTicketMessage(
       interaction,
       {
         title: "Ticket fechado",
-        message: buildTicketClosureReplyMessage(
-          result.transcriptAvailable,
-          result.dmDeliveryStatus,
-          result.transcriptReason,
-        ),
+        message: hasAccess
+          ? `${summary}\n\n**Protocolo:** \`${ticket.protocol}\`\n**Codigo de acesso:** \`${formatTranscriptAccessCode(result.accessCode)}\``
+          : summary,
+        hint: hasAccess ? "Guarde este codigo. Somente voce ve esta mensagem." : "",
+        buttonLabel: hasAccess ? "Abrir transcript" : "",
+        buttonUrl: hasAccess ? buildTranscriptAccessUrl(ticket.protocol, result.accessCode) : "",
         tone: resolveTicketClosureReplyTone(
           result.transcriptAvailable,
           result.dmDeliveryStatus,
@@ -2473,12 +2504,21 @@ async function closeTicketFromInteraction(interaction) {
       },
     );
   } catch (error) {
-    if (String(error?.message || "").includes("Transcript vazio gerado")) {
+    if (error?.code === "TRANSCRIPT_SAVE_FAILED") {
       await replyWithTicketMessage(interaction, {
         title: "Falha no transcript",
         message:
-          "Nao foi possivel proteger e salvar o transcript deste ticket agora. Tente fechar novamente em alguns segundos.",
+          "Nao foi possivel salvar o transcript deste ticket agora, entao o ticket continua aberto. Tente fechar novamente em alguns segundos.",
         tone: "error",
+      });
+      return;
+    }
+
+    if (error?.code === "TICKET_CLOSE_IN_PROGRESS") {
+      await replyWithTicketMessage(interaction, {
+        title: "Fechamento em andamento",
+        message: "Este ticket ja esta sendo fechado. Aguarde alguns segundos.",
+        tone: "warning",
       });
       return;
     }
@@ -2487,7 +2527,25 @@ async function closeTicketFromInteraction(interaction) {
   }
 }
 
-async function closeOpenTicketChannel({
+const closingTickets = new Set();
+
+async function closeOpenTicketChannel(input) {
+  const ticketId = input.ticket.id;
+  if (closingTickets.has(ticketId)) {
+    const error = new Error("Este ticket ja esta sendo fechado.");
+    error.code = "TICKET_CLOSE_IN_PROGRESS";
+    throw error;
+  }
+
+  closingTickets.add(ticketId);
+  try {
+    return await runCloseOpenTicketChannel(input);
+  } finally {
+    closingTickets.delete(ticketId);
+  }
+}
+
+async function runCloseOpenTicketChannel({
   client,
   guild,
   channel,
@@ -2500,32 +2558,33 @@ async function closeOpenTicketChannel({
   let accessCode = "";
   let dmDeliveryStatus = "queued";
   let transcriptAvailable = false;
-  let transcriptReason = "insufficient_messages";
+  let transcriptReason = "generation_failed";
+  let transcriptMessageCount = 0;
 
   try {
-    transcriptAvailable = await shouldGenerateTranscript(channel);
+    transcriptHtml = await generateTicketTranscriptWithRetry(channel, {
+      protocol: ticket.protocol,
+      ticket,
+      closedBy: actorId,
+    });
+    transcriptMessageCount = (String(transcriptHtml).match(/<article class="fd-message"/g) || []).length;
 
-    if (transcriptAvailable) {
-      transcriptHtml = await generateTranscriptHtml(channel);
-      if (!String(transcriptHtml || "").trim()) {
-        throw new Error("Transcript vazio gerado para o ticket.");
-      }
+    transcriptUrl = buildTranscriptUrl(ticket.protocol);
+    accessCode = createTranscriptAccessCode();
 
-      transcriptUrl = buildTranscriptUrl(ticket.protocol);
-      accessCode = createTranscriptAccessCode();
-
-      await upsertTicketTranscript({
-        ticketId: ticket.id,
-        protocol: ticket.protocol,
-        guildId: guild.id,
-        channelId: channel.id,
-        userId: ticket.user_id,
-        closedBy: actorId,
-        transcriptHtml,
-        accessCodeHash: hashTranscriptAccessCode(ticket.protocol, accessCode),
-      });
-      transcriptReason = "available";
-    }
+    await persistTicketTranscriptWithRetry({
+      ticketId: ticket.id,
+      protocol: String(ticket.protocol).trim().toUpperCase(),
+      guildId: guild.id,
+      channelId: channel.id,
+      userId: ticket.user_id,
+      closedBy: actorId,
+      transcriptHtml,
+      accessCode,
+      accessCodeHash: hashTranscriptAccessCode(ticket.protocol, accessCode),
+    });
+    transcriptAvailable = true;
+    transcriptReason = "available";
   } catch (error) {
     logTicketFlowFailure("prepare-transcript", error, {
       guildId: guild.id,
@@ -2533,11 +2592,10 @@ async function closeOpenTicketChannel({
       protocol: ticket.protocol,
       actorId,
     });
-    transcriptHtml = "";
-    transcriptUrl = "";
-    accessCode = "";
-    transcriptAvailable = false;
-    transcriptReason = "generation_failed";
+    // Keep the channel open so the history is not lost.
+    const failure = new Error("Nao foi possivel salvar o transcript. O ticket continua aberto.");
+    failure.code = "TRANSCRIPT_SAVE_FAILED";
+    throw failure;
   }
 
   const updated = await closeTicket(
@@ -2545,20 +2603,6 @@ async function closeOpenTicketChannel({
     actorId,
     transcriptAvailable ? transcriptUrl : null,
   );
-
-  try {
-    await markTicketAiClosed(updated, {
-      handedOffBy: actorId,
-      handoffReason: "ticket_closed",
-    });
-  } catch (error) {
-    logTicketFlowFailure("mark-ticket-ai-closed", error, {
-      guildId: guild.id,
-      channelId: channel.id,
-      protocol: updated.protocol,
-      actorId,
-    });
-  }
 
   try {
     const { notificationKey } = await enqueueTicketClosureDirectMessage({
@@ -2601,7 +2645,14 @@ async function closeOpenTicketChannel({
       transcript_dm_delivered: dmDeliveryStatus === "sent",
       transcript_dm_status: dmDeliveryStatus,
       transcript_reason: transcriptReason,
+      transcript_message_count: transcriptMessageCount,
     },
+  }).catch((error) => {
+    logTicketFlowFailure("register-closed-event", error, {
+      guildId: guild.id,
+      channelId: channel.id,
+      protocol: updated.protocol,
+    });
   });
 
   try {
@@ -2613,6 +2664,7 @@ async function closeOpenTicketChannel({
         url: transcriptUrl,
         dmStatus: dmDeliveryStatus,
         reason: transcriptReason,
+        messageCount: transcriptMessageCount,
       },
       actorId,
       runtime,
@@ -2655,6 +2707,7 @@ async function closeOpenTicketChannel({
     transcriptReason,
     dmDeliveryStatus,
     transcriptUrl,
+    accessCode,
   };
 }
 

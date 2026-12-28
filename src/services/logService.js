@@ -89,7 +89,7 @@ async function sendTicketClosedLog(
   const transcriptUnavailableReason =
     transcriptAccess?.reason === "generation_failed"
       ? "indisponivel por falha ao gerar o historico"
-      : "indisponivel por falta de mensagens suficientes";
+      : "indisponivel porque o historico nao foi salvo";
   const payload = buildLogPayload({
     accentColor: runtime.accentColor,
     title: "Ticket fechado",
@@ -103,7 +103,11 @@ async function sendTicketClosedLog(
       `**Fechado por:** <@${closedBy}>`,
       transcriptAccess?.available === false
         ? `**Transcript:** ${transcriptUnavailableReason}`
-        : `**Transcript:** protegido e disponivel no link abaixo`,
+        : `**Transcript:** protegido e disponivel no link abaixo${
+            Number.isFinite(transcriptAccess?.messageCount)
+              ? ` (${transcriptAccess.messageCount} mensagens)`
+              : ""
+          }`,
       `**Privado do cliente:** ${resolveDmStatusLabel(transcriptAccess?.dmStatus)}`,
       `**Status:** fechado`,
     ],

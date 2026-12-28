@@ -39,7 +39,8 @@ function resolveNextRetryTimestamp(attemptCount) {
 
 function isDirectMessageBlockedError(error) {
   const code = error?.code || error?.rawError?.code;
-  return code === 50007 || code === 50013 || code === 50001;
+  if (code === 50007 || code === 50013 || code === 50001 || code === 50278) return true;
+  return /no mutual guilds/i.test(String(error?.message || ""));
 }
 
 async function enqueueTicketClosureDirectMessage({
